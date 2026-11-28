@@ -462,6 +462,8 @@ def edit_goal(goal: Goal, **changes) -> Goal:
 # 模型版连续说「先等等」的上限，用完退回规则顺序，避免任务卡在原地
 MAX_MODEL_WAITS = int(__import__('os').getenv('DECIDE_MAX_WAITS', '3'))
 MAX_LEVEL = len(RELAX_ORDER)
+# 数据缺失（DataError）连续多少次才放弃：偶发一次解析失败不该把任务判死
+DATA_ERROR_MAX = int(__import__('os').getenv('WATCH_DATA_ERROR_MAX', '3'))
 
 # 决策器：决定「下一个放宽哪一项」。签名见 pick_dim()，返回维度名或 None（=先不放宽）。
 Decider = Callable[[Goal, list, list, Optional[Scheme], list], Optional[str]]
@@ -894,6 +896,8 @@ class Watcher:
         self.decider = decider
         # 模型版的「先等等」预算：用完之后退回规则顺序，避免一直等下去不动
         self._model_waits = 0
+        # 数据缺失（DataError）的连续次数：偶发一次不该直接判死，见 tick()
+        self._data_streak = 0
 
     def _apply_relax(self, d: Decision) -> None:
         """把「这次要放宽的维度」写回任务，并让 relax_level 跟着它走。"""
@@ -946,8 +950,11 @@ class Watcher:
                 d = Decision("等待", g.relax_level, f"抓取失败将重试：{e}", goal_id=g.id)
                 break
             except DataError as e:
-                # 第 2 类：数据缺失 → 立刻换查法，不浪费重试次数
+                # 第 2 类：数据缺失 → 先换查法；换不动时**连续** DATA_ERROR_MAX 次才放弃。
+                # 为什么不再一次就放弃：12306 偶尔返回半截 body（DataError），
+                # 一次解析失败就把盯了几天的任务判死，代价远大于多等几轮。
                 self._err_streak = 0
+                self._data_streak = getattr(self, "_data_streak", 0) + 1
                 if len(relax_dims(g)) < len(RELAX_ORDER) and not escalated:
                     nxt = pick_dim(g, self.decider)
                     if nxt:
@@ -955,9 +962,15 @@ class Watcher:
                                      f"数据不可用：{e} → 放宽「{RELAX_LABEL[nxt]}」",
                                      goal_id=g.id, relax_dims=[nxt])
                         self._apply_relax(d)
+                        self._data_streak = 0
                         escalated = True
                         continue
-                d = Decision("放弃", g.relax_level, f"数据不可用且已无退路：{e}", goal_id=g.id)
+                if self._data_streak < DATA_ERROR_MAX:
+                    d = Decision("等待", g.relax_level,
+                                 f"数据不可用（第 {self._data_streak} 次），先不放弃：{e}", goal_id=g.id)
+                    break
+                d = Decision("放弃", g.relax_level,
+                             f"数据连续 {self._data_streak} 次不可用且已无退路：{e}", goal_id=g.id)
                 break
             except Exception as e:
                 # 第 4 类：内部错误 → 兜底留痕，绝不采信/编造任何方案

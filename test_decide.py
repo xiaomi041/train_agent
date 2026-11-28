@@ -201,6 +201,10 @@ def test_cache_and_quota():
         decider.llm_decider(g2, [], list(watch.RELAX_ORDER), None, [])
         ok("换约束后要重新问模型（累计 2 次）", calls["n"] == 2, calls["n"])
 
+        # 局面还包括「已经放宽了哪些维度」：放宽进度不同，可选项就不同，不能复用同一个决策
+        decider.llm_decider(g2, {"transfer"}, list(watch.RELAX_ORDER), None, [])
+        ok("已放宽维度不同 = 新局面（累计 3 次）", calls["n"] == 3, calls["n"])
+
         # 配额：同一任务每小时只允许 N 次
         decider.clear_cache()
         decider.QUOTA_PER_HOUR = 2

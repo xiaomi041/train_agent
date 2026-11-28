@@ -341,6 +341,31 @@ def test_edit_goal_resets_relax():
     ok("主动停止的任务不会被复活（只有 done/failed 复活）", g2.status == "stopped", g2.status)
 
 
+def test_data_error_needs_streak():
+    print("\n[14] 数据缺失要连续多次才放弃：一次解析失败不能判死")
+    import tempfile
+    tmp = Path(tempfile.mkdtemp(prefix="de-"))
+    store = Store(tmp / "watch.db")
+
+    def always_bad(g):
+        raise DataError("返回体缺字段")
+
+    g = make_goal()
+    # 已经把六个维度全部放宽，没法再"换查法"，只能观察它会不会立刻放弃
+    g.relax_dims = list(watch.RELAX_ORDER)
+    g.relax_level = len(watch.RELAX_ORDER)
+    store.save_goal(g)
+    w = Watcher(g, fetcher=always_bad, store=store)
+
+    acts = []
+    for _ in range(3):
+        d = w.tick()
+        acts.append(d.action)
+    ok("前两次是等待而不是放弃", acts[:2] == ["等待", "等待"], acts)
+    ok("第三次才放弃", acts[2] == "放弃", acts)
+    ok("放弃原因写明连续次数", "连续" in d.reason, d.reason)
+
+
 def main():
     tests = [
         test_goal_verifiable,
@@ -356,6 +381,7 @@ def main():
         test_fetcher_no_station_expansion,
         test_fetcher_dedupes_same_train,
         test_edit_goal_resets_relax,
+        test_data_error_needs_streak,
     ]
     for t in tests:
         try:

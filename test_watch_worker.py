@@ -112,6 +112,9 @@ def test_backoff_while_waiting():
        intervals)
     ok("确实放大了", wait_part and wait_part[-1] > 60, intervals)
     ok("不超过 4 倍上限", max(intervals) <= 60 * watch_worker.BACKOFF_MAX + 1, intervals)
+    # 上限要写死成"4 倍"而不是"BACKOFF_MAX 倍"：否则有人把 BACKOFF_MAX 调大，
+    # 这条断言会跟着一起放宽，等于没有约束（注入 F13 就是这么漏过去的）
+    ok("上限是绝对的 4 倍（不随 BACKOFF_MAX 放宽）", max(intervals) <= 60 * 4 + 1, intervals)
 
 
 # ---------------------------------------------------------------- 3
