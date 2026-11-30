@@ -1,5 +1,8 @@
 # 🚄 AI 火车票查询助手（12306 官方接口版）
 
+![regression](https://github.com/xiaomi041/train_agent/actions/workflows/regression.yml/badge.svg)
+
+
 基于 **12306 官方余票接口 + DeepSeek 大模型 + Multi-Agent 架构**的智能火车出行规划助手。输入出发站、到达站和日期，即可获取直达/中转全部车次的余票与票价，并自动推荐**总票价最低**、**全程耗时最短**的最优路线；同时支持乘车规则类问题的即时问答。
 
 ## ✨ 功能特性
