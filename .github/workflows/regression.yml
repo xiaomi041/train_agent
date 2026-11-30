@@ -13,8 +13,9 @@ jobs:
     timeout-minutes: 20
     env:
       PYTHONIOENCODING: utf-8
-      # 明确置空：CI 上没有 .env，本地跑时这两项会决定走不走真模型
-      DECIDE_MODE: rule
+      # 生产默认就是模型版；写成 llm 是为了让 CI 与本地基线口径一致
+      # （基线里有一条「make_decider() 默认是模型版」的断言）。
+      DECIDE_MODE: llm
     steps:
       - uses: actions/checkout@v4
 

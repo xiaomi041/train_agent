@@ -16,6 +16,11 @@ import traceback
 
 PASS, FAIL = 0, 0
 
+# a.py 在渲染主界面前有一道 `if not DEEPSEEK_API_KEY: st.stop()`。
+# CI 上没有 .env，密钥为空 → 页面停在那一行，所有业务按钮都不会出现，
+# 于是「登录成功」那两条断言会拿到空列表。测试不会真的调模型，给个假 key 即可。
+os.environ.setdefault("DEEPSEEK_API_KEY", "sk-test-dummy-not-used")
+
 
 def ok(name: str, cond: bool, extra="") -> None:
     global PASS, FAIL
