@@ -4,11 +4,17 @@ run: python test_watch_worker.py
 """
 from __future__ import annotations
 
+import os
 import sys
 import shutil
 import tempfile
 import traceback
 from pathlib import Path
+
+# 这个文件只测调度机制（到期才跑、退避、命中复位、异常不崩），不测模型决策。
+# 若不固定，CI 上 DECIDE_MODE=llm 却没有 DEEPSEEK_API_KEY，每轮决策都会抛异常
+# 再退回规则，日志里全是回退噪声，时序断言的抖动源也多了一个。
+os.environ["DECIDE_MODE"] = "rule"
 
 import watch
 import watch_worker
