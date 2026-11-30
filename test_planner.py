@@ -120,7 +120,7 @@ r6 = notify.send("测试：成都东→重庆北", url="http://127.0.0.1:9/remin
 ok("连接失败不抛异常且标记 queued", r6.get("ok") is False and r6.get("queued") is True, r6)
 ok("队列里有 1 条", notify.pending() == 1, notify.pending())
 r6b = notify.drain(url="http://127.0.0.1:9/remind")
-ok("补发失败仍保留", r6b == {"sent": 0, "left": 1}, r6b)
+ok("补发失败仍保留", r6b.get("sent") == 0 and r6b.get("left") == 1, r6b)
 ok("空内容被拒", notify.send("   ").get("ok") is False)
 
 print("== 7. 命中/放弃会触发通知，且通知异常不影响决策 ==")
