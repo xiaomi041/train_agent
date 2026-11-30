@@ -1,0 +1,147 @@
+"""回归基线检查：改动之后，断言数只能涨不能跌，失败数必须是 0。
+
+    python check_baseline.py              # 跑全部离线套件，与 baseline.json 比对
+    python check_baseline.py --update     # 重写基线（只在"确实变多了"时用）
+    python check_baseline.py --verbose    # 打印每个文件的结果
+
+退出码：0 通过；1 回归（有用例失败或断言数下降）。
+
+为什么要它：套件里的 `test_planner.py` 曾经有一条断言长期是红的——`notify.drain()`
+后来多返回了一个 `dropped` 字段，原断言用整字典相等，于是一直失败，而没人发现，
+因为本地只跑自己改过的那几个文件。基线 + CI 就是把"我记得跑过"变成"每次都跑、
+少跑一条就红"。
+
+真模型评测（bench_decide / bench_stability / bench_inject）不在这里跑：不可复现、
+要花钱、且依赖 12306 接口。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+BASELINE = BASE / "baseline.json"
+PY = sys.executable
+
+# 离线套件（全部 monkeypatch fetch/notify，不联网、不调模型）
+SUITE = [
+    "test_geo.py",
+    "test_route.py",
+    "test_planner.py",
+    "test_push.py",
+    "test_store.py",
+    "test_watch.py",
+    "test_watch_worker.py",
+    "test_decide.py",
+    "test_policy.py",
+    "test_auth.py",
+]
+
+# 两种输出格式：`结果：57 通过，0 失败` / `通过 11 / 失败 0`
+RE_A = re.compile(r"结果：\s*(\d+)\s*通过[，,]\s*(\d+)\s*失败")
+RE_B = re.compile(r"通过\s*(\d+)\s*/\s*失败\s*(\d+)")
+
+
+def run_file(name: str, timeout: int = 300) -> dict:
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    t0 = time.perf_counter()
+    try:
+        p = subprocess.run([PY, str(BASE / name)], cwd=str(BASE), env=env,
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"file": name, "passed": -1, "failed": -1, "seconds": timeout,
+                "ok": False, "note": "超时"}
+
+    out = (p.stdout or "") + (p.stderr or "")
+    m = RE_A.search(out) or RE_B.search(out)
+    passed, failed = (int(m.group(1)), int(m.group(2))) if m else (-1, -1)
+    return {
+        "file": name,
+        "passed": passed,
+        "failed": failed,
+        "seconds": round(time.perf_counter() - t0, 2),
+        "ok": p.returncode == 0 and failed == 0,
+        "note": "" if m else "没解析到结果行（输出格式变了？）",
+        # 解析失败时最需要看到的是"到底报了什么错"：保留最后几行原始输出，
+        # 否则 CI 里只剩 `-1 / -1 / 失败`，猜不到是 import 失败还是断言失败。
+        "tail": "" if m and p.returncode == 0 else _tail(out),
+        "code": p.returncode,
+    }
+
+
+def _tail(text: str, lines: int = 12, width: int = 200) -> str:
+    rows = [r for r in text.splitlines() if r.strip()]
+    return "\n".join(r[:width] for r in rows[-lines:])
+
+
+def load_baseline() -> dict:
+    if not BASELINE.exists():
+        return {}
+    return json.loads(BASELINE.read_text(encoding="utf-8"))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--update", action="store_true", help="重写基线文件")
+    ap.add_argument("--verbose", action="store_true")
+    args = ap.parse_args()
+
+    old = load_baseline().get("files", {})
+    results = [run_file(f) for f in SUITE]
+
+    print(f"{'文件':<22}{'断言':>6}{'失败':>6}{'基线':>6}   判定")
+    bad = []
+    for r in results:
+        base = old.get(r["file"])
+        verdict = "OK"
+        if not r["ok"]:
+            verdict = "失败"
+            bad.append(f"{r['file']}: 有用例失败")
+        elif base is not None and r["passed"] < base:
+            verdict = f"回归（{base} → {r['passed']}）"
+            bad.append(f"{r['file']}: 断言数从 {base} 掉到 {r['passed']}")
+        elif base is None:
+            verdict = "无基线（--update 可写入）"
+        print(f"{r['file']:<22}{r['passed']:>6}{r['failed']:>6}"
+              f"{(base if base is not None else '-'):>6}   {verdict}")
+        if args.verbose and r["note"]:
+            print(f"    ⚠ {r['note']}")
+        if (not r["ok"]) and r.get("tail"):
+            print(f"    退出码 {r.get('code')}，输出末尾：")
+            for line in r["tail"].splitlines():
+                print(f"      | {line}")
+
+    total = sum(r["passed"] for r in results if r["passed"] > 0)
+    total_base = sum(old.get(r["file"], 0) for r in results) if old else 0
+    print(f"\n合计 {total} 条断言" + (f"（基线 {total_base}）" if old else ""))
+
+    if args.update:
+        payload = {
+            "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "files": {r["file"]: r["passed"] for r in results},
+            "total": total,
+        }
+        BASELINE.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
+                            encoding="utf-8")
+        print(f"基线已写入 {BASELINE.name}")
+        return 0
+
+    if bad:
+        print("\n❌ 回归：")
+        for b in bad:
+            print(f"  - {b}")
+        return 1
+    print("✅ 无回归")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

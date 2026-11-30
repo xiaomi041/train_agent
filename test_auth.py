@@ -36,7 +36,9 @@ def _run_app(password_env: str | None):
     import importlib
 
     if password_env is None:
-        os.environ.pop("APP_PASSWORD", None)
+        # 置空而不是 pop：load_dotenv() 默认不覆盖已存在的键，
+        # 置空才能让"未配置口令"这一态在本地（有 .env）也成立。
+        os.environ["APP_PASSWORD"] = ""
     else:
         os.environ["APP_PASSWORD"] = password_env
 

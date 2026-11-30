@@ -1,0 +1,16 @@
+{
+  "generated": "2026-12-01 05:30:29",
+  "files": {
+    "test_geo.py": 17,
+    "test_route.py": 23,
+    "test_planner.py": 28,
+    "test_push.py": 61,
+    "test_store.py": 34,
+    "test_watch.py": 51,
+    "test_watch_worker.py": 26,
+    "test_decide.py": 40,
+    "test_policy.py": 21,
+    "test_auth.py": 13
+  },
+  "total": 314
+}

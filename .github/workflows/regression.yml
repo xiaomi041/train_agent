@@ -1,0 +1,35 @@
+name: 离线回归
+
+# 只跑离线套件：全部 monkeypatch 掉 12306 请求与通知，
+# 不联网、不调模型、不花钱，因此可以在每次 push 上跑。
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  offline-suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONIOENCODING: utf-8
+      # 明确置空：CI 上没有 .env，本地跑时这两项会决定走不走真模型
+      DECIDE_MODE: rule
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 回归基线（断言数只能涨）
+        run: python check_baseline.py --verbose
+
+      - name: 冒烟：注入两类缺陷，确认套件抓得到
+        run: python bench_inject.py --faults F06,F13
